@@ -1,0 +1,1 @@
+INSERT INTO "public"."waste_sources" ("id", "code", "name", "sort_order") VALUES (1, 'rumah_tangga', 'Rumah Tangga', 1), (2, 'perkantoran', 'Perkantoran', 2), (3, 'pasar', 'Pasar', 3), (4, 'perniagaan', 'Perniagaan', 4), (5, 'fasilitas_publik', 'Fasilitas Publik', 5), (6, 'kawasan', 'Kawasan', 6), (7, 'lain', 'Lain-lain', 7);

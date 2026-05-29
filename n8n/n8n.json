@@ -1,0 +1,954 @@
+{
+  "name": "Takar v2",
+  "nodes": [
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT\n  id,\n  name,\n  CASE\n    WHEN is_organic   THEN '🌱'\n    WHEN is_hazardous THEN '⚠️'\n    WHEN is_recyclable THEN '♻️'\n    ELSE '🗑️'\n  END AS emoji\nFROM waste_categories\nWHERE level = 1\nORDER BY sort_order, name;",
+        "options": {
+          "queryReplacement": ""
+        }
+      },
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        1360,
+        3792
+      ],
+      "id": "9f2b9d26-f1ce-4450-ba26-631cf9d31fab",
+      "name": "Fetch Categories",
+      "credentials": {
+        "postgres": {
+          "id": "JGek3TGw40YonE1T",
+          "name": "Postgres account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const chatId = $node[\"Telegram Trigger\"].json.message?.chat?.id\n    || $node[\"Telegram Trigger\"].json.callback_query?.message?.chat?.id;\n\nif (!items || items.length === 0) {\n  return [{ json: { chat_id: chatId, text: '⚠️ Tidak ada kategori tersedia. Hubungi admin.', category_list: [] } }];\n}\n\nlet text = '🗑️ *Laporan baru dimulai!*\\n\\nKetik *nomor* atau *nama* kategori sampahmu:\\n\\n';\nconst categoryList = [];\n\nitems.forEach((item, i) => {\n  text += `${i+1}. ${item.json.emoji} ${item.json.name}\\n`;\n  categoryList.push({\n    id: item.json.id,\n    name: item.json.name\n  });\n});\n\ntext += '\\nContoh ketik: *1* atau *Plastik*';\n\nreturn [{ json: { chat_id: chatId, text, category_list: categoryList } }];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1552,
+        3792
+      ],
+      "id": "eaf499e0-ce14-441f-af74-4045eb733c11",
+      "name": "Build Category List"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "UPDATE telegram_sessions\n  SET context    = context || jsonb_build_object('category_list', $2::jsonb),\n      updated_at = NOW()\nWHERE chat_id = $1::bigint;",
+        "options": {
+          "queryReplacement": "={{ [\n  $node[\"Telegram Trigger\"].json.message?.chat?.id || $node[\"Telegram Trigger\"].json.callback_query?.message?.chat?.id,\n  JSON.stringify($node[\"Build Category List\"].json.category_list)\n] }}"
+        }
+      },
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        1744,
+        3792
+      ],
+      "id": "f869f3a6-9094-43c4-860b-f0852465d929",
+      "name": "Save Category List",
+      "credentials": {
+        "postgres": {
+          "id": "JGek3TGw40YonE1T",
+          "name": "Postgres account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "chatId": "={{ $node[\"Build Category List\"].json.chat_id }}",
+        "text": "={{ $node[\"Build Category List\"].json.text }}",
+        "additionalFields": {}
+      },
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        1936,
+        3792
+      ],
+      "id": "91de8d9e-3137-4af9-8e28-17ed54741f39",
+      "name": "Send Category Menu",
+      "webhookId": "36b2abf4-876d-459f-b698-ad3b56681569",
+      "credentials": {
+        "telegramApi": {
+          "id": "QGctQxpLHsxK9L4Y",
+          "name": "Telegram account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const chatId = $node[\"Telegram Trigger\"].json.message?.chat?.id\n    || $node[\"Telegram Trigger\"].json.callback_query?.message?.chat?.id;\n\nif (!items || items.length === 0) {\n  return [{ json: { chat_id: chatId, text: '⚠️ Tidak ada variant untuk kategori ini.\\nCoba ketik nama kategori lain atau /lapor untuk mulai ulang.' } }]; // Hapus varian_map: null\n}\n\nconst categoryName = items[0].json.category_name;\nlet text = `📦 *Pilih jenis ${categoryName}:*\\n\\nKetik *nomor* atau *nama* pilihanmu:\\n\\n`;\nconst variantMap = [];\n\nitems.forEach((item, i) => {\n  text += `${i+1}. ${item.json.name} (${item.json.default_unit})\\n`;\n  \n  // LOGIKA PERBAIKAN:\n  let finalWeight = parseFloat(item.json.avg_weight_grams);\n  \n  // Jika unitnya sudah 'kg', pastikan angkanya bukan 1000 lagi tapi 1\n  if (item.json.default_unit?.toLowerCase() === 'kg' && finalWeight >= 1000) {\n     finalWeight = finalWeight / 1000;\n  }\n\n  variantMap.push({\n    id:            item.json.id,\n    name:          item.json.name,\n    unit:          item.json.default_unit,\n    weight_g:      finalWeight, \n    category_name: item.json.category_name\n  });\n});\n\ntext += '\\nContoh ketik: *2* atau *Botol*';\n\nreturn [{ json: { chat_id: chatId, category_name: categoryName, text, variant_map: variantMap } }];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1552,
+        3632
+      ],
+      "id": "0b699711-4e2a-43fd-b2ee-d79c625e2e1e",
+      "name": "Build Variant List"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "UPDATE telegram_sessions\n  SET context    = context || jsonb_build_object('variant_map', $2::jsonb),\n      updated_at = NOW()\nWHERE chat_id = $1::bigint;",
+        "options": {
+          "queryReplacement": "={{ [\n  $node[\"Telegram Trigger\"].json.message?.chat?.id || $node[\"Telegram Trigger\"].json.callback_query?.message?.chat?.id,\n  JSON.stringify($node[\"Build Variant List\"].json.variant_map)\n] }}"
+        }
+      },
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        1744,
+        3632
+      ],
+      "id": "31b63970-d0ee-4bff-aa62-27105e7e772b",
+      "name": "Save Variant Map",
+      "credentials": {
+        "postgres": {
+          "id": "JGek3TGw40YonE1T",
+          "name": "Postgres account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "chatId": "={{ $node[\"Build Variant List\"].json.chat_id }}",
+        "text": "={{ $node[\"Build Variant List\"].json.text }}",
+        "additionalFields": {}
+      },
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        1936,
+        3632
+      ],
+      "id": "36b632a4-68d4-49ef-9bf6-79ac8cbb4ec3",
+      "name": "Send Variant List",
+      "webhookId": "e56c182b-4f3f-4561-9479-e092fad5b848",
+      "credentials": {
+        "telegramApi": {
+          "id": "QGctQxpLHsxK9L4Y",
+          "name": "Telegram account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "UPDATE telegram_sessions\n  SET cart = cart || jsonb_build_array(\n    jsonb_build_object(\n      'variant_id',    (context->'selected_variant'->>'id')::integer,\n      'variant_name',  context->'selected_variant'->>'name',\n      'category_name', context->'selected_variant'->>'category_name',\n      'qty',           1,\n      'unit',          context->'selected_variant'->>'unit',\n      'weight_g',      (context->'selected_variant'->>'weight_g')::numeric\n    )\n  ),\n  updated_at = NOW()\nWHERE chat_id = $1::bigint\nRETURNING\n  cart,\n  jsonb_array_length(cart) AS item_count,\n  ROUND((\n    SELECT COALESCE(SUM((el->>'weight_g')::numeric), 0)\n    FROM jsonb_array_elements(cart) el\n  ) / 1000.0, 3) AS total_kg,\n  context->'selected_variant'->>'name' AS variant_name;",
+        "options": {
+          "queryReplacement": "={{ [\n  $node[\"Telegram Trigger\"].json.message?.chat?.id || $node[\"Telegram Trigger\"].json.callback_query?.message?.chat?.id\n] }}"
+        }
+      },
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        1360,
+        3472
+      ],
+      "id": "995406e9-9b0b-424b-97d4-1951db18e4a8",
+      "name": "Add to Cart",
+      "credentials": {
+        "postgres": {
+          "id": "JGek3TGw40YonE1T",
+          "name": "Postgres account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "updates": [
+          "message",
+          "callback_query"
+        ],
+        "additionalFields": {}
+      },
+      "type": "n8n-nodes-base.telegramTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        464,
+        4064
+      ],
+      "id": "09abf014-66c5-4229-a63c-e43808d5bc1e",
+      "name": "Telegram Trigger",
+      "webhookId": "aa23c15f-35fa-4a7d-8d08-8c1860ea82a7",
+      "credentials": {
+        "telegramApi": {
+          "id": "QGctQxpLHsxK9L4Y",
+          "name": "Telegram account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "INSERT INTO users (telegram_chat_id, display_name, registered_at)\nVALUES ($1::bigint, 'User Takar', NOW())\nON CONFLICT (telegram_chat_id) DO NOTHING;\n\nINSERT INTO telegram_sessions (chat_id, user_id, current_state, expires_at, context, cart)\nVALUES (\n    $1::bigint,\n    (SELECT id FROM users WHERE telegram_chat_id = $1::bigint),\n    'IDLE',\n    NOW() + INTERVAL '2 hours',\n    '{}'::jsonb,\n    '[]'::jsonb\n)\nON CONFLICT (chat_id) DO UPDATE\n  SET expires_at = NOW() + INTERVAL '2 hours',\n      updated_at = NOW();\n\nSELECT\n  s.chat_id,\n  s.user_id,\n  s.current_state,\n  s.context,\n  s.cart,\n  s.nearest_tps_id,\n  $2::text AS original_text\nFROM telegram_sessions s\nWHERE s.chat_id = $1::bigint;",
+        "options": {
+          "queryReplacement": "={{ [ $json.message?.chat?.id || $json.callback_query?.message?.chat?.id, $json.message?.text || $json.callback_query?.data ] }}"
+        }
+      },
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        752,
+        4064
+      ],
+      "id": "6a76ea79-3894-4fa9-bc92-8e307f080d22",
+      "name": "Inisialisasi Sesi",
+      "credentials": {
+        "postgres": {
+          "id": "JGek3TGw40YonE1T",
+          "name": "Postgres account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "WITH input_data AS (\n  SELECT \n    $1::bigint AS p_chat_id,\n    $2::text AS p_text,\n    (NULLIF(regexp_replace($2::text, '\\D', '', 'g'), ''))::integer AS p_num\n),\nupdated_session AS (\n  UPDATE telegram_sessions s\n  SET\n    current_state = CASE\n      WHEN i.p_text = '/lapor' THEN 'WAITING_CATEGORY'\n      WHEN s.current_state = 'WAITING_CATEGORY' THEN 'WAITING_VARIANT'\n      WHEN s.current_state = 'WAITING_VARIANT' AND NOT (s.context ? 'variant_map') THEN 'WAITING_VARIANT'\n      WHEN s.current_state = 'WAITING_VARIANT' AND (s.context ? 'variant_map') THEN\n         CASE\n           WHEN i.p_num IS NOT NULL AND (i.p_num - 1) >= 0 AND (i.p_num - 1) < jsonb_array_length(s.context->'variant_map') THEN 'WAITING_MORE_OR_DONE'\n           WHEN EXISTS (SELECT 1 FROM jsonb_array_elements(s.context->'variant_map') elem WHERE LOWER(elem->>'name') LIKE LOWER('%' || i.p_text || '%')) THEN 'WAITING_MORE_OR_DONE'\n           ELSE 'WAITING_VARIANT'\n         END\n      WHEN s.current_state = 'WAITING_MORE_OR_DONE' AND i.p_text = 'TAMBAH' THEN 'WAITING_CATEGORY'\n      WHEN s.current_state = 'WAITING_MORE_OR_DONE' AND i.p_text = 'SELESAI' THEN 'WAITING_LOCATION'\n      WHEN s.current_state = 'WAITING_LOCATION' THEN 'WAITING_WEIGHT'\n      WHEN s.current_state = 'WAITING_WEIGHT' THEN 'WAITING_DESCRIPTION'\n      WHEN s.current_state = 'WAITING_DESCRIPTION' THEN 'PROCESSING'\n      ELSE s.current_state\n    END,\n    context = CASE\n      WHEN i.p_text = '/lapor' THEN '{}'::jsonb\n      WHEN s.current_state = 'WAITING_CATEGORY' THEN \n        (s.context - 'variant_map' - 'category_list') || jsonb_build_object( \n          'last_category_id', COALESCE( \n            CASE WHEN i.p_num IS NOT NULL THEN (SELECT id FROM (SELECT id, ROW_NUMBER() OVER (ORDER BY sort_order, name) AS rn FROM waste_categories WHERE level = 1) t WHERE rn = i.p_num) END, \n            (SELECT id FROM waste_categories WHERE level = 1 AND LOWER(name) LIKE LOWER('%' || i.p_text || '%') ORDER BY sort_order, name LIMIT 1) \n          )::text, \n          'last_category_name', COALESCE( \n            CASE WHEN i.p_num IS NOT NULL THEN (SELECT name FROM (SELECT name, ROW_NUMBER() OVER (ORDER BY sort_order, name) AS rn FROM waste_categories WHERE level = 1) t WHERE rn = i.p_num) END, \n            (SELECT name FROM waste_categories WHERE level = 1 AND LOWER(name) LIKE LOWER('%' || i.p_text || '%') ORDER BY sort_order, name LIMIT 1) \n          ) \n        )\n      WHEN s.current_state = 'WAITING_VARIANT' AND (s.context ? 'variant_map') THEN \n         CASE\n           WHEN (i.p_num IS NOT NULL AND (i.p_num - 1) >= 0 AND (i.p_num - 1) < jsonb_array_length(s.context->'variant_map'))\n                OR EXISTS (SELECT 1 FROM jsonb_array_elements(s.context->'variant_map') elem WHERE LOWER(elem->>'name') LIKE LOWER('%' || i.p_text || '%'))\n           THEN\n             (s.context - 'variant_map') || jsonb_build_object( \n               'selected_variant', \n               CASE \n                 WHEN i.p_num IS NOT NULL THEN s.context->'variant_map'->(i.p_num - 1)\n                 ELSE (SELECT elem FROM jsonb_array_elements(s.context->'variant_map') elem WHERE LOWER(elem->>'name') LIKE LOWER('%' || i.p_text || '%') LIMIT 1) \n               END \n             )\n           ELSE s.context\n         END\n      WHEN s.current_state = 'WAITING_WEIGHT' THEN s.context || jsonb_build_object('weight', i.p_text)\n      WHEN s.current_state = 'WAITING_DESCRIPTION' THEN s.context || jsonb_build_object('description', i.p_text)\n      ELSE s.context\n    END,\n    cart = CASE WHEN i.p_text = '/lapor' THEN '[]'::jsonb ELSE s.cart END,\n    updated_at = NOW()\n  FROM input_data i\n  WHERE s.chat_id = i.p_chat_id\n  RETURNING \n    s.current_state, \n    s.context, \n    s.cart, \n    s.nearest_tps_id, \n    s.user_lat, \n    s.user_lon, \n    s.user_id\n)\nSELECT \n  us.current_state, \n  us.context, \n  us.cart, \n  us.nearest_tps_id, \n  us.user_lat, \n  us.user_lon, \n  tps.name AS tps_name, \n  tps.capacity_kg_per_day AS tps_capacity_kg, \n  c.name AS city_name \nFROM updated_session us \nLEFT JOIN tps_locations tps ON tps.id = us.nearest_tps_id \nLEFT JOIN users u ON u.id = us.user_id \nLEFT JOIN cities c ON c.id = u.home_city_id;",
+        "options": {
+          "queryReplacement": "={{ [ $node[\"Inisialisasi Sesi\"].json.chat_id, $node[\"Inisialisasi Sesi\"].json.original_text ] }}"
+        }
+      },
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        976,
+        4064
+      ],
+      "id": "63a335f3-851d-4773-a51a-979e2ebe5905",
+      "name": "Master",
+      "credentials": {
+        "postgres": {
+          "id": "JGek3TGw40YonE1T",
+          "name": "Postgres account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 3
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.current_state }}",
+                    "rightValue": "WAITING_CATEGORY",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    },
+                    "id": "rule-cat"
+                  }
+                ],
+                "combinator": "and"
+              }
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 3
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.current_state }}",
+                    "rightValue": "WAITING_LOCATION",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    },
+                    "id": "rule-loc"
+                  }
+                ],
+                "combinator": "and"
+              }
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 3
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.current_state }}",
+                    "rightValue": "WAITING_WEIGHT",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    },
+                    "id": "rule-wgt"
+                  }
+                ],
+                "combinator": "and"
+              }
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 3
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.current_state }}",
+                    "rightValue": "WAITING_DESCRIPTION",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    },
+                    "id": "rule-desc"
+                  }
+                ],
+                "combinator": "and"
+              }
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 3
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.current_state }}",
+                    "rightValue": "WAITING_VARIANT",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    },
+                    "id": "rule-var"
+                  }
+                ],
+                "combinator": "and"
+              }
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 3
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.current_state }}",
+                    "rightValue": "WAITING_MORE_OR_DONE",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    },
+                    "id": "rule-more"
+                  }
+                ],
+                "combinator": "and"
+              }
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 3
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.current_state }}",
+                    "rightValue": "PROCESSING",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    },
+                    "id": "rule-proc"
+                  }
+                ],
+                "combinator": "and"
+              }
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.4,
+      "position": [
+        1152,
+        4048
+      ],
+      "id": "3abd1dad-12fd-4683-960e-2f7b2c8030b5",
+      "name": "Switch"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT \n  wv.id, \n  wv.name, \n  wv.default_unit, \n  wv.avg_weight_grams, \n  wc.name AS category_name\nFROM waste_variants wv\nJOIN waste_categories wc ON wc.id = wv.category_id\nJOIN telegram_sessions s ON s.chat_id = $1::bigint\nWHERE (\n    wv.category_id = (s.context->>'last_category_id')::integer \n    OR \n    wv.category_id IN (\n        SELECT id FROM waste_categories \n        WHERE parent_id = (s.context->>'last_category_id')::integer\n    )\n)\nAND wv.is_active = true\nORDER BY wv.name\nLIMIT 20;",
+        "options": {
+          "queryReplacement": "={{ [ $node[\"Inisialisasi Sesi\"].json.chat_id ] }}"
+        }
+      },
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        1360,
+        3632
+      ],
+      "id": "a4f2a9f2-2ff2-4f0b-93ee-d790a042b381",
+      "name": "Fetch Variants1",
+      "alwaysOutputData": true,
+      "credentials": {
+        "postgres": {
+          "id": "JGek3TGw40YonE1T",
+          "name": "Postgres account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "chatId": "={{ $node[\"Telegram Trigger\"].json.message?.chat?.id || $node[\"Telegram Trigger\"].json.callback_query?.message?.chat?.id }}",
+        "text": "=✅ *{{ $json.variant_name }}* ditambahkan!\n\n🛒 Keranjang: {{ $json.item_count }} item\n⚖️ Total estimasi: {{ $json.total_kg }} kg\n\nMau tambah sampah lain?",
+        "replyMarkup": "inlineKeyboard",
+        "inlineKeyboard": {
+          "rows": [
+            {
+              "row": {
+                "buttons": [
+                  {
+                    "text": "➕ Tambah Item Lain",
+                    "additionalFields": {
+                      "callback_data": "TAMBAH"
+                    }
+                  },
+                  {
+                    "text": "✅ Selesai, Lanjut",
+                    "additionalFields": {
+                      "callback_data": "SELESAI"
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        "additionalFields": {}
+      },
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        1552,
+        3472
+      ],
+      "id": "03f5aac3-d0c4-40b1-8e12-b8f14ea83f4f",
+      "name": "Keranjang",
+      "webhookId": "85793d73-3033-4899-81f6-8664bc9c8c4b",
+      "credentials": {
+        "telegramApi": {
+          "id": "QGctQxpLHsxK9L4Y",
+          "name": "Telegram account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "chatId": "={{ $node[\"Telegram Trigger\"].json.message?.chat?.id || $node[\"Telegram Trigger\"].json.callback_query?.message?.chat?.id }}",
+        "text": "=📍 Oke! Sekarang kirim lokasimu lewat tombol 📎 (Attach) → Location di Telegram.\n\nIni akan dipakai untuk menemukan TPS terdekat.",
+        "additionalFields": {}
+      },
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        1360,
+        3952
+      ],
+      "id": "244e2b34-4613-4220-95b5-869920946ebf",
+      "name": "WAITING_LOCATION",
+      "webhookId": "4cc25094-e345-4575-96c1-73588cb52db7",
+      "credentials": {
+        "telegramApi": {
+          "id": "QGctQxpLHsxK9L4Y",
+          "name": "Telegram account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "WITH nearest AS (\n  SELECT id, name, capacity_kg_per_day,\n    -- DITUKAR: Telegram biasanya mengirim ($latitude, $longitude)\n    -- PostGIS butuh ST_MakePoint(longitude, latitude)\n    ST_Distance(\n      location::geography, \n      ST_SetSRID(ST_MakePoint($3::float, $2::float), 4326)::geography\n    ) AS dist_m\n  FROM tps_locations\n  WHERE is_active = true\n  ORDER BY dist_m ASC\n  LIMIT 1\n)\nUPDATE telegram_sessions\n  SET user_lat       = $2::numeric, -- $2 adalah Latitude dari Tele\n      user_lon       = $3::numeric, -- $3 adalah Longitude dari Tele\n      nearest_tps_id = (SELECT id FROM nearest),\n      updated_at     = NOW()\nWHERE chat_id = $1::bigint;\n\n-- Bagian SELECT untuk output ke user\nSELECT n.id, n.name, n.capacity_kg_per_day,\n       ROUND(n.dist_m::numeric) AS dist_m\nFROM (\n  SELECT id, name, capacity_kg_per_day,\n    ST_Distance(\n      location::geography, \n      ST_SetSRID(ST_MakePoint($3::float, $2::float), 4326)::geography\n    ) AS dist_m\n  FROM tps_locations WHERE is_active = true\n  ORDER BY dist_m ASC LIMIT 1\n) n;",
+        "options": {
+          "queryReplacement": "={{ [\n  $node[\"Telegram Trigger\"].json.message?.chat?.id || $node[\"Telegram Trigger\"].json.callback_query?.message?.chat?.id,\n  $node[\"Telegram Trigger\"].json.message?.location?.longitude,\n  $node[\"Telegram Trigger\"].json.message?.location?.latitude\n] }}"
+        }
+      },
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        1472,
+        4096
+      ],
+      "id": "6d7c080e-b3c6-41a4-8f0b-f3bc9fbe506e",
+      "name": "Location",
+      "credentials": {
+        "postgres": {
+          "id": "JGek3TGw40YonE1T",
+          "name": "Postgres account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "chatId": "={{ $node[\"Telegram Trigger\"].json.message?.chat?.id || $node[\"Telegram Trigger\"].json.callback_query?.message?.chat?.id }}",
+        "text": "=📍 TPS terdekat ditemukan: *{{ $json.name }}* ({{ $json.dist_m }} m)\nKapasitas: {{ $json.capacity_kg_per_day }} kg/hari\n\n⚖️ Kira-kira berapa total berat sampahmu? (ketik angka dalam kg, misal: *1.5*)",
+        "additionalFields": {}
+      },
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        1744,
+        4112
+      ],
+      "id": "1050b2b0-23bd-47ae-aed4-96516d575b17",
+      "name": "WAITING_WEIGHT",
+      "webhookId": "cad9ae82-5619-446a-82c2-22227200454e",
+      "credentials": {
+        "telegramApi": {
+          "id": "QGctQxpLHsxK9L4Y",
+          "name": "Telegram account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "chatId": "={{ $node[\"Telegram Trigger\"].json.message?.chat?.id || $node[\"Telegram Trigger\"].json.callback_query?.message?.chat?.id }}",
+        "text": "=📝 Hampir selesai! Ceritakan singkat sampahnya (misal: *3 botol PET + 2 kardus*).\n\nKetik *skip* kalau mau langsung simpan.",
+        "additionalFields": {}
+      },
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        1360,
+        4272
+      ],
+      "id": "1e7345f1-8235-47d8-88fa-cc10223e6292",
+      "name": "WAITING_DESCRIPTION",
+      "webhookId": "c7178ed7-ae34-43b9-b7e4-6143426a9240",
+      "credentials": {
+        "telegramApi": {
+          "id": "QGctQxpLHsxK9L4Y",
+          "name": "Telegram account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "modelId": {
+          "__rl": true,
+          "value": "models/gemini-2.5-flash",
+          "mode": "list",
+          "cachedResultName": "models/gemini-2.5-flash"
+        },
+        "messages": {
+          "values": [
+            {
+              "content": "=Kamu adalah asisten validasi data sampah untuk sistem TAKAR. DILARANG halusinasi. \n\nDATA REFERENSI:\n- Barang: [{{ $json.variant_name }}]\n- Estimasi Berat Standar: [{{ $json.cart[0]?.weight_g }}] gram per unit.\n- Total Item di Keranjang: [{{ $json.item_count }}] item.\n\nDATA INPUT USER:\n- Berat awal yang diinput user: [{{ $json.context?.weight }}] kg.\n- Deskripsi tambahan user: [{{ $json.context?.description }}].\n- Kapasitas TPS [{{ $json.tps_name }}]: [{{ $json.tps_capacity_kg }}] kg/hari.[cite: 1]\n\nTUGAS:\n1. Tentukan berat aktual (kg). Jika ada koreksi di deskripsi, utamakan itu.\n2. DETEKSI ANOMALI: Bandingkan berat input user dengan (Estimasi Berat Standar * Total Item). \n   - Contoh: Jika user input 100 kg untuk 1 botol PET (standar ~18 gram), ini adalah ANOMALI.\n3. Hitung persentase: (berat_final_kg / tps_capacity_kg) * 100.[cite: 1]\n\nBalas HANYA dalam format JSON murni:\n{\n  \"final_weight_kg\": <angka>,\n  \"is_anomalous\": <true/false>,\n  \"anomaly_reason\": \"<jelaskan jika berat tidak masuk akal, jika tidak kosongkan>\",\n  \"pct_vs_tps\": <angka_6_desimal>,\n  \"pesan\": \"<kalimat motivasi atau peringatan jika anomali>\"\n}"
+            }
+          ]
+        },
+        "jsonOutput": true,
+        "builtInTools": {},
+        "options": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.googleGemini",
+      "typeVersion": 1.2,
+      "position": [
+        1360,
+        4448
+      ],
+      "id": "ab342be3-d707-4326-afe8-eff90111c0c8",
+      "name": "Message a model",
+      "credentials": {
+        "googlePalmApi": {
+          "id": "6Bk02cxvxvtiV7j6",
+          "name": "Google Gemini(PaLM) Api account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "let geminiRaw = $input.item.json.content?.parts?.[0]?.text || '{}';\n\nlet gemini = {};\ntry {\n  \n  const cleanJson = geminiRaw.replace(/```json/g, '').replace(/```/g, '').trim();\n  gemini = JSON.parse(cleanJson);\n} catch (e) {\n  gemini = { \n    final_weight_kg: 0, \n    pct_vs_tps: 0, \n    is_anomalous: false, \n    pesan: \"Terjadi kesalahan baca AI.\" \n  };\n}\n\nconst master = $node[\"Master\"].json;\n\nconst chatId = $node[\"Telegram Trigger\"].json.message?.chat?.id || $node[\"Telegram Trigger\"].json.callback_query?.message?.chat?.id;\n\nconst weight = parseFloat(gemini.final_weight_kg) || 0;\nconst pctTps = parseFloat(gemini.pct_vs_tps) || 0;\n\nreturn [{\n  json: {\n    chat_id: chatId,\n    cart: JSON.stringify(master.cart || []), \n    pesan: gemini.pesan || 'Sip, data dicatat!',\n    final_weight_kg: weight,\n    \n    is_anomalous: gemini.is_anomalous, \n    anomaly_reason: gemini.anomaly_reason || '',\n    \n    pct_vs_tps: pctTps.toFixed(4) + '%',\n    tps_name: master.tps_name || '-',\n    tps_capacity_kg: master.tps_capacity_kg || 0,\n    city_name: master.city_name || '-',\n  \n    variant_name: (master.cart && master.cart.length > 0) ? master.cart[0].variant_name : 'Sampah'\n  }\n}];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1664,
+        4448
+      ],
+      "id": "f4532375-436b-4841-8bfd-d5b59f2cfb39",
+      "name": "Code in JavaScript"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "WITH cart_data AS (\n  SELECT\n    (item->>'variant_id')::integer AS var_id,\n    (item->>'qty')::numeric AS qty,\n    -- Berikan default 'pcs' jika unit null agar tidak melanggar constraint NOT NULL\n    COALESCE(item->>'unit', 'pcs') AS unit, \n    -- Pastikan weight_g tidak null untuk kalkulasi base_weight\n    (COALESCE((item->>'weight_g'), '0')::numeric * (item->>'qty')::numeric) AS base_weight\n  FROM jsonb_array_elements($${{ $json.cart }}$$::jsonb) AS item\n),\ntotal_base AS (\n  SELECT NULLIF(SUM(base_weight), 0) AS total FROM cart_data\n)\nINSERT INTO personal_logs\n  (\n    user_id,                  -- 1\n    variant_id,               -- 2\n    quantity,                 -- 3\n    unit,                     -- 4\n    calculated_weight_grams,  -- 5\n    co2_snapshot_per_kg,      -- 6\n    price_snapshot_per_kg,    -- 7\n    is_estimated,             -- 8\n    source,                   -- 9\n    disposed_to_tps_id,       -- 10\n    notes,                    -- 11\n    logged_at                 -- 12\n  ) \nSELECT\n  u.id,                       -- 1\n  c.var_id,                   -- 2\n  c.qty,                      -- 3\n  c.unit,                     -- 4\n  -- Menghitung berat proporsional berdasarkan input user di Telegram\n  ROUND(({{ $json.final_weight_kg }}::numeric * 1000.0) * (c.base_weight / COALESCE(tb.total, 1)), 2), -- 5\n  wc.co2_per_kg,              -- 6\n  NULL,                       -- 7\n  true,                       -- 8\n  'telegram',                 -- 9\n  s.nearest_tps_id,           -- 10\n  $${{ $json.pesan }}$$::text, -- 11\n  NOW()                       -- 12\nFROM telegram_sessions s\nJOIN users u ON u.id = s.user_id\nCROSS JOIN cart_data c\nCROSS JOIN total_base tb\nJOIN waste_variants wv ON wv.id = c.var_id\nJOIN waste_categories wc ON wc.id = wv.category_id\nWHERE s.chat_id = {{ $json.chat_id }}::bigint;\n\n-- Membersihkan sesi Telegram setelah data berhasil disimpan\nUPDATE telegram_sessions\n  SET current_state = 'IDLE',\n      cart          = '[]'::jsonb,\n      context       = '{}'::jsonb,\n      updated_at    = NOW()\nWHERE chat_id = {{ $json.chat_id }}::bigint;\n\n-- Output untuk memastikan proses selesai\nSELECT jsonb_array_length($${{ $json.cart }}$$::jsonb) AS item_count;",
+        "options": {
+          "queryReplacement": "=={{ [\n  $node[\"Telegram Trigger\"].json.message?.chat?.id || $node[\"Telegram Trigger\"].json.callback_query?.message?.chat?.id,\n  JSON.stringify($node[\"Master\"].json.cart),\n  $json.pesan,\n  $json.final_weight_kg\n] }}"
+        }
+      },
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        2224,
+        4544
+      ],
+      "id": "33d740a2-781a-42db-a490-20e293739f5b",
+      "name": "Pencatat Permanen",
+      "credentials": {
+        "postgres": {
+          "id": "JGek3TGw40YonE1T",
+          "name": "Postgres account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "chatId": "={{ $node[\"Telegram Trigger\"].json.message?.chat?.id || $node[\"Telegram Trigger\"].json.callback_query?.message?.chat?.id }}",
+        "text": "=✅ *Sampah berhasil dicatat!*\n\n⚖️ Berat final: *{{ $node[\"Code in JavaScript\"].json.final_weight_kg }} kg*\n\n📍 TPS: {{ $node[\"Code in JavaScript\"].json.tps_name }}\n   Kapasitas: {{ $node[\"Code in JavaScript\"].json.tps_capacity_kg }} kg/hari\n   Kontribusimu: *{{ $node[\"Code in JavaScript\"].json.pct_vs_tps }}* dari kapasitas TPS\n\n💬 {{ $node[\"Code in JavaScript\"].json.pesan }}\n\nKetik /lapor untuk mencatat lagi.",
+        "additionalFields": {}
+      },
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        2528,
+        4560
+      ],
+      "id": "f4cc9a75-fb9e-473b-9562-7197fabe0f79",
+      "name": "Kirim Ringkasan1",
+      "webhookId": "ded17234-a0fc-482b-a9d4-346bc87e27dc",
+      "credentials": {
+        "telegramApi": {
+          "id": "QGctQxpLHsxK9L4Y",
+          "name": "Telegram account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 3
+          },
+          "conditions": [
+            {
+              "id": "85200a01-14f4-4396-8119-37500c290d97",
+              "leftValue": "{{ $json.is_anomalous }",
+              "rightValue": "true",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        1904,
+        4464
+      ],
+      "id": "665eda89-67eb-428f-b5f5-0ea81db8f2bf",
+      "name": "If"
+    },
+    {
+      "parameters": {
+        "chatId": "={{ $node[\"Telegram Trigger\"].json.message?.chat?.id || $node[\"Telegram Trigger\"].json.callback_query?.message?.chat?.id }}",
+        "text": "=\"⚠️ Peringatan Kualitas Data!\n\nAI kami mendeteksi berat {{ $json.final_weight_kg }} kg untuk {{ $json.variant_name }} sepertinya tidak wajar.\n\nAlasan: {{ $json.anomaly_reason }}\n\nMohon ulangi laporan dengan berat yang benar menggunakan perintah /lapor.\"",
+        "additionalFields": {}
+      },
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        2144,
+        4304
+      ],
+      "id": "7d471932-1c3f-406f-a51f-1a30b89fdcf5",
+      "name": "Kirim Ringkasan",
+      "webhookId": "ded17234-a0fc-482b-a9d4-346bc87e27dc",
+      "credentials": {
+        "telegramApi": {
+          "id": "QGctQxpLHsxK9L4Y",
+          "name": "Telegram account"
+        }
+      }
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Fetch Categories": {
+      "main": [
+        [
+          {
+            "node": "Build Category List",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Category List": {
+      "main": [
+        [
+          {
+            "node": "Save Category List",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Save Category List": {
+      "main": [
+        [
+          {
+            "node": "Send Category Menu",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Variant List": {
+      "main": [
+        [
+          {
+            "node": "Save Variant Map",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Save Variant Map": {
+      "main": [
+        [
+          {
+            "node": "Send Variant List",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Add to Cart": {
+      "main": [
+        [
+          {
+            "node": "Keranjang",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Telegram Trigger": {
+      "main": [
+        [
+          {
+            "node": "Inisialisasi Sesi",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Inisialisasi Sesi": {
+      "main": [
+        [
+          {
+            "node": "Master",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Master": {
+      "main": [
+        [
+          {
+            "node": "Switch",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Switch": {
+      "main": [
+        [
+          {
+            "node": "Fetch Categories",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "WAITING_LOCATION",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Location",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "WAITING_DESCRIPTION",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Fetch Variants1",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Add to Cart",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Message a model",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fetch Variants1": {
+      "main": [
+        [
+          {
+            "node": "Build Variant List",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Location": {
+      "main": [
+        [
+          {
+            "node": "WAITING_WEIGHT",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Message a model": {
+      "main": [
+        [
+          {
+            "node": "Code in JavaScript",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code in JavaScript": {
+      "main": [
+        [
+          {
+            "node": "If",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Pencatat Permanen": {
+      "main": [
+        [
+          {
+            "node": "Kirim Ringkasan1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "If": {
+      "main": [
+        [
+          {
+            "node": "Kirim Ringkasan",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Pencatat Permanen",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "availableInMCP": false
+  },
+  "versionId": "271a647b-f1b5-4206-8492-0273eb93feb4",
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "770cf35173e86128e8e3390ce45318b370e56054ca39b914d01783129ec14da7"
+  },
+  "id": "EmynNl2qLm8dWaqm",
+  "tags": []
+}

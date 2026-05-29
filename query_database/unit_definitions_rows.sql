@@ -1,0 +1,1 @@
+INSERT INTO "public"."unit_definitions" ("code", "name", "is_weight") VALUES ('botol', 'Botol', false), ('gram', 'Gram', true), ('kg', 'Kilogram', true), ('kresek', 'Kresek', false), ('lembar', 'Lembar', false), ('liter', 'Liter', false), ('pcs', 'Pieces', false);
